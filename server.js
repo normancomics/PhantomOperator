@@ -40,6 +40,7 @@ const moneroBilling = require('./lib/monero-billing');
 const { ElysiumUsdcBilling, ELYSIUM_CHAIN_ID, ELYSIUM_NETWORK, ELYSIUM_USDC, ELYSIUM_USDC_DECIMALS } = require('./lib/elysium-billing');
 const { CreditLedger } = require('./lib/credits');
 const stripeCheckout = require('./lib/stripe-checkout');
+const mcpBazaar = require('./lib/mcp-bazaar');
 
 const MPP_TEMPO_OUSD = '0x20c0000000000000000000006a37DA5C996874BE';
 // Tempo MPP is disabled unless explicitly configured and tested. Do not advertise
@@ -922,6 +923,7 @@ app.get('/.well-known/agent-registration.json', publicLimiter, (req, res) => {
         version: '2025-06-18',
         capabilities: ['tools'],
         tools: Object.keys(ROUTES),
+        paidToolsEndpoint: `${b}/mcp/x402`,
       },
       {
         name: 'OASF',
@@ -1039,7 +1041,7 @@ app.get('/robots.txt', publicLimiter, (req, res) => {
 
 app.get('/sitemap.xml', publicLimiter, (req, res) => {
   const b = baseUrl(req);
-  const urls = ['/', '/app', '/website-privacy-baseline', '/free-website-privacy-preview', '/try', '/manifest', '/skills', '/openapi.json', '/SKILL.md', '/quickstart', '/sample-report', '/preview/metadata-audit', '/usage', '/status', '/llms.txt', '/.well-known/x402', '/.well-known/agent-card.json', '/.well-known/agent-registration.json'];
+  const urls = ['/', '/app', '/website-privacy-baseline', '/free-website-privacy-preview', '/try', '/manifest', '/skills', '/openapi.json', '/SKILL.md', '/quickstart', '/sample-report', '/preview/metadata-audit', '/usage', '/status', '/llms.txt', '/mcp/x402', '/.well-known/x402', '/.well-known/agent-card.json', '/.well-known/agent-registration.json'];
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${b}${u}</loc></url>`).join('')}</urlset>`);
 });
 
@@ -1193,7 +1195,32 @@ app.get('/mcp', publicLimiter, (req, res) => {
     serverInfo: { name: manifest.name, version: manifest.version },
     payTo: x402.PAY_TO,
     endpoint: `${b}/mcp`,
+    paidStreamableHttpEndpoint: `${b}/mcp/x402`,
     tools: mcpTools.tools,
+  });
+});
+
+// MCP-native, x402 paid-tool discovery. This route deliberately coexists with
+// /mcp so legacy JSON-RPC clients retain their current integration. It exposes
+// standard MCP tool metadata plus Bazaar declarations; payment/execution stays
+// on the established audited HTTP x402 endpoints until a streamable MCP server
+// transport is enabled in a later compatibility release.
+app.get('/mcp/x402', publicLimiter, (req, res) => {
+  const b = baseUrl(req);
+  return res.json({
+    protocol: 'mcp',
+    transport: 'streamable-http',
+    paymentProtocol: 'x402',
+    network: x402.NETWORK,
+    asset: x402.USDC_BASE,
+    payTo: x402.PAY_TO,
+    endpoint: `${b}/mcp/x402`,
+    status: 'discovery',
+    note: 'Bazaar-indexable MCP tool declarations. Use the linked HTTP endpoint for live execution until streamable MCP payment sessions are enabled.',
+    tools: Object.values(ROUTES).map((route) => ({
+      ...mcpBazaar.toolDefinition(route, b),
+      executionEndpoint: `${b}${route.path}`,
+    })),
   });
 });
 
@@ -1214,7 +1241,12 @@ app.post('/mcp', publicLimiter, (req, res) => {
     });
   }
   if (method === 'tools/list') {
-    return res.json({ jsonrpc: '2.0', id, result: { tools: mcpTools.tools } });
+    const b = baseUrl(req);
+    const nativePaidTools = Object.values(ROUTES).map((route) => ({
+      ...mcpBazaar.toolDefinition(route, b),
+      annotations: { readOnlyHint: true },
+    }));
+    return res.json({ jsonrpc: '2.0', id, result: { tools: [...mcpTools.tools, ...nativePaidTools] } });
   }
   if (method === 'tools/call') {
     const toolName = req.body.params && req.body.params.name;
