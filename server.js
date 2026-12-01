@@ -1128,6 +1128,10 @@ app.get('/phantomoperator-share-card.png', publicLimiter, (_req, res) => {
   res.type('image/png').sendFile(path.join(__dirname, 'assets', 'phantomoperator-share-card.png'));
 });
 
+app.get('/phantomoperator-bazaar-mcp-launch.png', publicLimiter, (_req, res) => {
+  res.type('image/png').sendFile(path.join(__dirname, 'assets', 'phantomoperator-bazaar-mcp-launch.png'));
+});
+
 // ─── Free evaluation endpoints ──────────────────────────────────────────────
 
 app.get('/preview/metadata-audit', publicLimiter, (req, res) => {
